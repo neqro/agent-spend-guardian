@@ -1,4 +1,7 @@
-// Seller: a paid API endpoint protected by x402 on Stellar.
+// Seller: paid API endpoints protected by x402 and MPP on Stellar.
+// Same resource, two payment protocols: /api/premium-signal (x402,
+// facilitator-settled) and /api/premium-signal-mpp (MPP charge,
+// server-broadcast, no facilitator).
 //
 // This stands in for a real paid agent tool (the named user's
 // Stonk Scout Premium charges $0.01/call on Base today). Here the same
@@ -9,6 +12,9 @@ import express from "express";
 import { paymentMiddlewareFromConfig } from "@x402/express";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { ExactStellarScheme } from "@x402/stellar/exact/server";
+import { Mppx, Store } from "mppx/server";
+import { stellar } from "@stellar/mpp/charge/server";
+import { USDC_SAC_TESTNET } from "@stellar/mpp";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { loadState } from "./state.js";
@@ -64,14 +70,54 @@ app.use(
   ),
 );
 
-// The paid resource: one premium market signal per call.
-app.get("/api/premium-signal", (_req, res) => {
-  res.json({
-    signal: "CRCL tokenized stock trading at +2.70% premium vs NAV",
-    source: "Stonk Scout Premium (demo payload)",
-    ts: new Date().toISOString(),
-  });
+const signalPayload = () => ({
+  signal: "CRCL tokenized stock trading at +2.70% premium vs NAV",
+  source: "Stonk Scout Premium (demo payload)",
+  ts: new Date().toISOString(),
 });
+
+// The paid resource over x402: one premium market signal per call.
+app.get("/api/premium-signal", (_req, res) => res.json(signalPayload()));
+
+// The same resource over MPP charge (no facilitator; server broadcasts).
+if (process.env.MPP_SECRET_KEY) {
+  const mppx = Mppx.create({
+    secretKey: process.env.MPP_SECRET_KEY,
+    methods: [
+      stellar.charge({
+        recipient: PAY_TO,
+        currency: USDC_SAC_TESTNET,
+        network: NETWORK,
+        store: Store.memory(), // replay protection
+      }),
+    ],
+  });
+  app.get("/api/premium-signal-mpp", async (req, res) => {
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers)) {
+      if (value == null) continue;
+      if (Array.isArray(value)) value.forEach((v) => headers.append(key, v));
+      else headers.set(key, value);
+    }
+    const webReq = new Request(`http://localhost:${PORT}${req.url}`, {
+      method: req.method,
+      headers,
+    });
+    const result = await mppx.charge({
+      amount: process.env.PRICE_USDC ?? "0.01",
+      description: "Premium market signal (MPP)",
+    })(webReq);
+    if (result.status === 402) {
+      result.challenge.headers.forEach((value, key) => res.setHeader(key, value));
+      return res.status(402).send(await result.challenge.text());
+    }
+    const response = result.withReceipt(Response.json(signalPayload()));
+    response.headers.forEach((value, key) => res.setHeader(key, value));
+    return res.status(response.status).send(await response.text());
+  });
+} else {
+  console.log("MPP_SECRET_KEY missing: MPP endpoint disabled. Run: npm run setup:testnet");
+}
 
 app.listen(PORT, () => {
   console.log(`Seller listening on http://localhost:${PORT}`);

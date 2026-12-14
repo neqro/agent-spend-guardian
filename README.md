@@ -1,11 +1,15 @@
-# Agent Spend Guardian — x402 payments on Stellar, with a leash
+# Agent Spend Guardian — agent payments on Stellar, with a leash
 
 **Give your AI agent a wallet, not your keys.**
 
-Agents can now pay for APIs per call with [x402](https://developers.stellar.org/docs/build/agentic-payments/x402)
-on Stellar: the agent signs a USDC transfer authorization, a facilitator
-settles it on-chain in ~5 seconds, no gas token needed. That is powerful —
-and exactly why nobody wants to hand an agent an unbounded key.
+Agents can now pay for APIs per call on Stellar, over
+[x402](https://developers.stellar.org/docs/build/agentic-payments/x402)
+(facilitator-settled) or [MPP](https://developers.stellar.org/docs/build/agentic-payments/mpp)
+(server-broadcast, no facilitator): the agent signs a USDC transfer, it
+settles on-chain in seconds, no gas token needed. That is powerful — and
+exactly why nobody wants to hand an agent an unbounded key. This demo runs
+**both protocols against one guardian budget**: spend over x402 counts
+against the same daily cap as spend over MPP.
 
 This project is the missing policy layer. Before any payment is signed, a
 **guardian** checks:
@@ -38,8 +42,9 @@ buyer agent ──GET /api/premium-signal──▶ seller (Express + @x402/expre
 ```
 
 - `src/guardian.js` — policy core (budget, allowlist, receipts), unit-tested
-- `src/seller.js` — paid endpoint + dashboard UI
-- `src/buyer.js` — agent that pays through the guardian (`--calls N` demo)
+- `src/seller.js` — paid endpoints (x402 + MPP charge) + dashboard UI
+- `src/buyer.js` — agent that pays through the guardian
+  (`--calls N`, `--protocol x402|mpp`)
 - `scripts/setup-testnet.js` — keypairs, Friendbot funding, USDC trustlines
 
 Payments use the testnet USDC SAC contract
@@ -54,7 +59,8 @@ npm install
 npm run setup:testnet     # creates buyer+seller, Friendbot XLM, USDC trustlines
 # then fund the printed BUYER address with testnet USDC: https://faucet.circle.com
 npm start                 # seller + dashboard on http://localhost:3001
-npm run buyer -- --calls 7   # 5 settle, 6th blocked by the $0.05 budget
+npm run buyer -- --calls 7              # x402: 5 settle, 6th blocked by the $0.05 budget
+npm run buyer -- --protocol mpp --calls 4   # same budget, MPP charge instead
 npm test                  # guardian unit tests
 ```
 
@@ -76,9 +82,20 @@ $0.01/call; five calls settled on-chain, the sixth was blocked before signing.
   free API key from `/testnet/gen`, sent as Bearer auth). The default
   x402.org facilitator timed out on Stellar testnet verify during development.
 
+MPP run the same day, budget raised to 0.08 to show the shared cap
+(0.05 already spent over x402): three MPP charge calls settled —
+[`6925e568…`](https://stellar.expert/explorer/testnet/tx/6925e5685aa3d9a9e0e70ec27570233e012a458d1ee0f5e65fe3295832e2fc8e),
+[`95737793…`](https://stellar.expert/explorer/testnet/tx/9573779341b8d39cfdc7ad3af374030b67cbed6b2d72ea255508674200bb7924),
+[`3935add4…`](https://stellar.expert/explorer/testnet/tx/3935add4796fc52c371bb33c57a355f20ef3d61aefb3105ad98e05af6c3fab15) —
+and the fourth was blocked at the shared 0.08 cap. Seller balance after
+both runs plus one regression call: 0.09 USDC, verified on Horizon.
+
+Dependency note: `@stellar/mpp@0.7.1` peers `stellar-sdk@^15.1.0` and
+`mppx@^0.6.29`, so those are pinned (plus `viem@2.51.0` to satisfy mppx's
+peer range and an `axios` override); x402 works on the same SDK line.
+
 ## Roadmap
 
-- MPP charge support on the same endpoint (dual-protocol seller)
 - Per-endpoint budgets and approval prompts for large payments
 - Soroban smart-account policies so the budget is enforced on-chain,
   not just by the client

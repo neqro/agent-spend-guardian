@@ -7,19 +7,38 @@
 //
 // Secrets are written only to .env (gitignored). Never commit it.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import {
+  Account,
   Keypair,
   Networks,
   TransactionBuilder,
   Operation,
   Asset,
-  Horizon,
 } from "@stellar/stellar-sdk";
 
 const HORIZON = "https://horizon-testnet.stellar.org";
 const USDC_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const USDC = new Asset("USDC", USDC_ISSUER);
-const server = new Horizon.Server(HORIZON);
+
+// Plain REST instead of the SDK Horizon client: stellar-sdk 15 (pinned by
+// @stellar/mpp's peer range) sets a Host header that some proxies reject.
+async function loadAccount(address) {
+  const res = await fetch(`${HORIZON}/accounts/${address}`);
+  if (!res.ok) throw new Error(`Horizon loadAccount ${address}: ${res.status}`);
+  return res.json();
+}
+
+async function submitTx(tx) {
+  const res = await fetch(`${HORIZON}/transactions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ tx: tx.toXDR() }),
+  });
+  const body = await res.json();
+  if (!res.ok) throw new Error(`Horizon submit: ${res.status} ${JSON.stringify(body).slice(0, 200)}`);
+  return body;
+}
 
 function readEnv() {
   if (!existsSync(".env")) return {};
@@ -41,11 +60,12 @@ async function friendbot(address) {
 }
 
 async function ensureTrustline(keypair) {
-  const account = await server.loadAccount(keypair.publicKey());
-  const has = account.balances.some(
+  const data = await loadAccount(keypair.publicKey());
+  const has = data.balances.some(
     (b) => b.asset_code === "USDC" && b.asset_issuer === USDC_ISSUER,
   );
   if (has) return "already present";
+  const account = new Account(keypair.publicKey(), data.sequence);
   const tx = new TransactionBuilder(account, {
     fee: "100",
     networkPassphrase: Networks.TESTNET,
@@ -54,12 +74,12 @@ async function ensureTrustline(keypair) {
     .setTimeout(60)
     .build();
   tx.sign(keypair);
-  const result = await server.submitTransaction(tx);
+  const result = await submitTx(tx);
   return `created, tx ${result.hash}`;
 }
 
 async function balances(address) {
-  const account = await server.loadAccount(address);
+  const account = await loadAccount(address);
   return account.balances
     .map((b) => `${b.asset_type === "native" ? "XLM" : b.asset_code}: ${b.balance}`)
     .join(", ");
@@ -107,6 +127,8 @@ function writeEnv(env, buyer, seller) {
     `DAILY_BUDGET_USDC=${env.DAILY_BUDGET_USDC ?? "0.05"}`,
     `ALLOWLIST=${env.ALLOWLIST ?? "localhost:3001"}`,
     `RESOURCE_URL=${env.RESOURCE_URL ?? "http://localhost:3001/api/premium-signal"}`,
+    `MPP_SECRET_KEY=${env.MPP_SECRET_KEY ?? randomBytes(32).toString("hex")}`,
+    ...(env.FACILITATOR_API_KEY ? [`FACILITATOR_API_KEY=${env.FACILITATOR_API_KEY}`] : []),
     "",
   ].join("\n"),
   );
