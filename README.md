@@ -90,6 +90,14 @@ MPP run the same day, budget raised to 0.08 to show the shared cap
 and the fourth was blocked at the shared 0.08 cap. Seller balance after
 both runs plus one regression call: 0.09 USDC, verified on Horizon.
 
+Live deployment proof, same day: the buyer paid the public Vercel endpoints
+([agent-spend-guardian.vercel.app](https://agent-spend-guardian.vercel.app))
+over both protocols — x402 settle
+[`40c00982…`](https://stellar.expert/explorer/testnet/tx/40c009825cd54062b374636b3a42362c122a51e8397a4b7bf58e8c4e70c1416b),
+MPP settle
+[`2be87a60…`](https://stellar.expert/explorer/testnet/tx/2be87a60abe25281896cecfe6bb2b913ec50bf4b065122dbaa21bd71cd2ad8eb).
+Seller balance after: 0.11 USDC, verified on Horizon.
+
 Dependency note: `@stellar/mpp@0.7.1` peers `stellar-sdk@^15.1.0` and
 `mppx@^0.6.29`, so those are pinned (plus `viem@2.51.0` to satisfy mppx's
 peer range and an `axios` override); x402 works on the same SDK line.
