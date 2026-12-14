@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Agent Spend Guardian — Stellar x402</title>
+<title>Agent Spend Guardian — Stellar x402 + MPP</title>
+<link rel="icon" href="/logo.png" />
 <style>
   body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 760px; padding: 0 1rem; }
   h1 { font-size: 1.4rem; }
@@ -13,11 +14,20 @@
   table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: .9rem; }
   td, th { border-bottom: 1px solid #eee; padding: .45rem .3rem; text-align: left; }
   .blocked { color: #b00020; }
+  .tryit { border: 2px solid #123a6d; border-radius: 12px; padding: 1rem 1.25rem; margin: 1.25rem 0; }
+  .tryit label { display: inline-block; margin: .35rem 1rem .35rem 0; font-size: .9rem; }
+  .tryit input, .tryit select { font-size: .95rem; padding: .25rem .4rem; }
+  .tryit button { font-size: 1rem; padding: .5rem 1.1rem; border-radius: 8px; border: 0;
+    background: #123a6d; color: #fff; cursor: pointer; margin-right: .5rem; }
+  .tryit button.secondary { background: #eee; color: #222; }
+  #simlog { list-style: none; padding: 0; font-size: .92rem; }
+  #simlog li { padding: .35rem 0; border-bottom: 1px solid #f0f0f0; }
+  .ok { color: #0a7a42; } .sim-note { font-size: .88rem; color: #555; }
   code { font-size: .82rem; word-break: break-all; }
 </style>
 </head>
 <body>
-<h1>🛡️ Agent Spend Guardian</h1>
+<h1><img src="/logo.png" alt="" width="44" height="44" style="vertical-align:-10px;border-radius:9px" /> Agent Spend Guardian</h1>
 <p>An AI agent pays for API calls over <b>x402 on Stellar</b> — but only inside a
 daily budget, only to allowlisted endpoints, and every payment leaves an
 on-chain receipt. When the budget is gone, the guardian cuts it off.</p>
@@ -26,6 +36,30 @@ on-chain receipt. When the budget is gone, the guardian cuts it off.</p>
   <div class="card">Spent today<b id="spent">–</b></div>
   <div class="card">Remaining<b id="remaining">–</b></div>
   <div class="card">Price / call<b id="price">–</b></div>
+</div>
+
+<div class="tryit">
+  <h2 style="margin-top:0">Try the guardian yourself</h2>
+  <p class="sim-note">Interactive <b>simulation of the guardian policy</b> — same rules as
+  <code>src/guardian.js</code> (allowlist, daily budget, per-endpoint sub-budget,
+  approval threshold), running in your browser. No real payment is made here;
+  the real on-chain proof is below.</p>
+  <label>Daily budget (USDC) <input id="sim-budget" type="number" step="0.01" min="0.01" value="0.05" size="6"></label>
+  <label>Endpoint sub-budget (USDC) <input id="sim-epbudget" type="number" step="0.01" min="0" value="0.03" size="6"></label>
+  <label>Approval threshold (USDC) <input id="sim-threshold" type="number" step="0.01" min="0" value="0.02" size="6"></label><br>
+  <label>Endpoint
+    <select id="sim-endpoint">
+      <option value="premium">agent-spend-guardian.vercel.app/api/premium-signal (allowlisted, $0.01)</option>
+      <option value="premium-mpp">agent-spend-guardian.vercel.app/api/premium-signal-mpp (allowlisted, $0.01)</option>
+      <option value="evil">evil.example.com/api (not on allowlist, $0.01)</option>
+      <option value="big">agent-spend-guardian.vercel.app/api/premium-signal (allowlisted, $0.03 — above threshold)</option>
+    </select></label>
+  <label><input id="sim-approve" type="checkbox"> I approve large payments (--approve)</label><br>
+  <button id="sim-buy">Agent: buy signal</button>
+  <button id="sim-reset" class="secondary">Reset day</button>
+  <p>Spent <b id="sim-spent">0.00</b> / <b id="sim-cap">0.05</b> USDC
+     (endpoint sub-budget spent <b id="sim-ep-spent">0.00</b>)</p>
+  <ul id="simlog"></ul>
 </div>
 <h2>Receipts</h2>
 <table><thead><tr><th>Time</th><th>Amount</th><th>Transaction</th></tr></thead>
@@ -64,6 +98,51 @@ async function refresh() {
     `<tr class="blocked"><td>${x.ts.slice(11,19)}</td><td><code>${x.url}</code></td><td>${x.reason}</td></tr>`).join("");
 }
 refresh(); setInterval(refresh, 3000);
+
+// --- Interactive guardian simulation (policy mirror of src/guardian.js) ---
+const sim = { spent: 0, epSpent: 0 };
+const simEndpoints = {
+  "premium":     { host: "agent-spend-guardian.vercel.app", price: 0.01, allowlisted: true },
+  "premium-mpp": { host: "agent-spend-guardian.vercel.app", price: 0.01, allowlisted: true },
+  "evil":        { host: "evil.example.com", price: 0.01, allowlisted: false },
+  "big":         { host: "agent-spend-guardian.vercel.app", price: 0.03, allowlisted: true },
+};
+function simRender() {
+  document.getElementById("sim-spent").textContent = sim.spent.toFixed(2);
+  document.getElementById("sim-ep-spent").textContent = sim.epSpent.toFixed(2);
+  document.getElementById("sim-cap").textContent =
+    Number(document.getElementById("sim-budget").value).toFixed(2);
+}
+function simLog(html, cls) {
+  const li = document.createElement("li");
+  li.className = cls; li.innerHTML = html;
+  document.getElementById("simlog").prepend(li);
+}
+document.getElementById("sim-buy").onclick = () => {
+  const budget = Number(document.getElementById("sim-budget").value);
+  const epBudget = Number(document.getElementById("sim-epbudget").value);
+  const threshold = Number(document.getElementById("sim-threshold").value);
+  const ep = simEndpoints[document.getElementById("sim-endpoint").value];
+  const approved = document.getElementById("sim-approve").checked;
+  const cents = (x) => Math.round(x * 100);
+  if (!ep.allowlisted)
+    return simLog(`⛔ <b>BLOCKED</b> — endpoint not on allowlist: ${ep.host}. Nothing signed.`, "blocked");
+  if (threshold > 0 && cents(ep.price) > cents(threshold) && !approved)
+    return simLog(`⛔ <b>BLOCKED</b> — approval required: price ${ep.price.toFixed(2)} &gt; threshold ${threshold.toFixed(2)} USDC. Tick "I approve" and retry.`, "blocked");
+  if (epBudget > 0 && cents(sim.epSpent) + cents(ep.price) > cents(epBudget))
+    return simLog(`⛔ <b>BLOCKED</b> — endpoint budget exceeded: spent ${sim.epSpent.toFixed(2)} + price ${ep.price.toFixed(2)} &gt; endpoint budget ${epBudget.toFixed(2)} USDC.`, "blocked");
+  if (cents(sim.spent) + cents(ep.price) > cents(budget))
+    return simLog(`⛔ <b>BLOCKED</b> — daily budget exceeded: spent ${sim.spent.toFixed(2)} + price ${ep.price.toFixed(2)} &gt; budget ${budget.toFixed(2)} USDC. The agent stops spending.`, "blocked");
+  sim.spent += ep.price; sim.epSpent += ep.price; simRender();
+  simLog(`✅ Guardian approved ${ep.price.toFixed(2)} USDC to ${ep.host} — signal received: "CRCL +2.70% premium vs NAV" (simulated; real settles below).`, "ok");
+};
+document.getElementById("sim-reset").onclick = () => {
+  sim.spent = 0; sim.epSpent = 0; simRender();
+  simLog("↺ New day: budgets reset, receipts kept (as in the real guardian).", "");
+};
+document.getElementById("sim-budget").oninput = simRender;
+simRender();
+
 </script>
 </body>
 </html>

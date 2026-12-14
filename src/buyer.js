@@ -6,7 +6,10 @@
 //   3. Sign the payment authorization, retry, facilitator settles on Stellar.
 //   4. Record a receipt with the settlement tx hash.
 //
-// Usage: node src/buyer.js [--calls N] [--url URL] [--protocol x402|mpp]
+// Usage: node src/buyer.js [--calls N] [--url URL] [--protocol x402|mpp] [--approve]
+// Env: DAILY_BUDGET_USDC, ALLOWLIST, ENDPOINT_BUDGET_USDC (sub-cap for the
+// target host), ENDPOINT_BUDGETS (JSON map host/prefix -> USDC),
+// APPROVAL_THRESHOLD_USDC (payments above it need --approve).
 import "dotenv/config";
 import { Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import { x402Client, x402HTTPClient } from "@x402/fetch";
@@ -37,9 +40,19 @@ if (!process.env.BUYER_SECRET) {
   process.exit(1);
 }
 
+const APPROVED = args.includes("--approve");
+const endpointBudgets = process.env.ENDPOINT_BUDGETS
+  ? JSON.parse(process.env.ENDPOINT_BUDGETS)
+  : process.env.ENDPOINT_BUDGET_USDC
+    ? { [new URL(URL_TARGET).host]: Number(process.env.ENDPOINT_BUDGET_USDC) }
+    : {};
 const guardian = new SpendGuardian({
   dailyBudgetUsdc: Number(process.env.DAILY_BUDGET_USDC ?? "0.05"),
   allowlist: (process.env.ALLOWLIST ?? "localhost:3001").split(",").map((s) => s.trim()),
+  endpointBudgets,
+  approvalThresholdUsdc: process.env.APPROVAL_THRESHOLD_USDC
+    ? Number(process.env.APPROVAL_THRESHOLD_USDC)
+    : null,
   state: loadState(STATE_PATH),
 });
 
@@ -63,7 +76,7 @@ async function paidCall(n) {
   const amountUnits = Number(accepted?.amount ?? 0);
 
   // The guardian decides before anything is signed.
-  const decision = guardian.check({ url: URL_TARGET, amountUnits });
+  const decision = guardian.check({ url: URL_TARGET, amountUnits, approved: APPROVED });
   if (!decision.allowed) {
     console.log(`call ${n}: BLOCKED by guardian — ${decision.reason}`);
     saveState(STATE_PATH, guardian.state);
@@ -144,7 +157,7 @@ async function paidCallMpp(n) {
   const amountMatch = challenge.match(/amount[=": ]+([0-9]*\.?[0-9]+)/i);
   const amountUnits = usdcToUnits(amountMatch ? amountMatch[1] : (process.env.PRICE_USDC ?? "0.01"));
 
-  const decision = guardian.check({ url: URL_TARGET, amountUnits });
+  const decision = guardian.check({ url: URL_TARGET, amountUnits, approved: APPROVED });
   if (!decision.allowed) {
     console.log(`call ${n}: BLOCKED by guardian — ${decision.reason}`);
     saveState(STATE_PATH, guardian.state);

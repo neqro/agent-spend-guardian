@@ -1,5 +1,7 @@
 # Agent Spend Guardian — agent payments on Stellar, with a leash
 
+![Agent Spend Guardian logo](assets/logo.png)
+
 **Give your AI agent a wallet, not your keys.**
 
 Agents can now pay for APIs per call on Stellar, over
@@ -16,7 +18,11 @@ This project is the missing policy layer. Before any payment is signed, a
 
 1. **Allowlist** — is this endpoint approved for spending?
 2. **Daily budget** — does today's spending + this price stay under the cap?
-3. **Receipts** — every settled payment is recorded with its Stellar tx hash.
+   Endpoints can also carry their own tighter **per-endpoint sub-budget**
+   (host- or URL-prefix-keyed), so one API can't eat the whole day.
+3. **Approval threshold** — a single payment above the threshold is blocked
+   unless the human explicitly approves it (`--approve`).
+4. **Receipts** — every settled payment is recorded with its Stellar tx hash.
 
 When the budget is gone, the guardian refuses to sign. The agent stops
 spending, provably.
@@ -67,6 +73,26 @@ npm test                  # guardian unit tests
 Open http://localhost:3001 to watch budget, receipts (with Stellar Expert
 tx links) and blocked attempts update live.
 
+The dashboard (also live at
+[agent-spend-guardian.vercel.app](https://agent-spend-guardian.vercel.app))
+includes a **"Try the guardian yourself"** panel: set a daily budget, an
+endpoint sub-budget and an approval threshold, then let the agent buy
+signals until the guardian cuts it off — including a non-allowlisted
+endpoint and an over-threshold payment. That panel is an interactive
+simulation of the exact policy in `src/guardian.js` running in the browser;
+it makes no real payment (the server never signs from a visitor's click).
+The real on-chain settles are in the proof section below.
+
+Optional buyer policy knobs: `ENDPOINT_BUDGET_USDC` (sub-cap for the target
+host) or `ENDPOINT_BUDGETS` (JSON map), and `APPROVAL_THRESHOLD_USDC`
+(payments above it require `--approve`):
+
+```bash
+ENDPOINT_BUDGET_USDC=0.03 APPROVAL_THRESHOLD_USDC=0.02 \
+  npm run buyer -- --calls 7            # endpoint cap cuts in at 0.03
+npm run buyer -- --calls 1 --approve    # explicitly approve a large payment
+```
+
 ## Proof (Stellar testnet, 2026-12-14)
 
 First end-to-end run: buyer agent with a 0.05 USDC/day guardian budget paid
@@ -104,9 +130,9 @@ peer range and an `axios` override); x402 works on the same SDK line.
 
 ## Roadmap
 
-- Per-endpoint budgets and approval prompts for large payments
 - Soroban smart-account policies so the budget is enforced on-chain,
   not just by the client
+- Mainnet deployment with a real paid tool behind the guardian
 
 ## Status
 
