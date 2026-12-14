@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Agent Spend Guardian — Stellar x402</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 760px; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  .cards { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .card { border: 1px solid #ddd; border-radius: 12px; padding: 1rem 1.25rem; min-width: 150px; }
+  .card b { font-size: 1.5rem; display: block; }
+  table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: .9rem; }
+  td, th { border-bottom: 1px solid #eee; padding: .45rem .3rem; text-align: left; }
+  .blocked { color: #b00020; }
+  code { font-size: .82rem; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>🛡️ Agent Spend Guardian</h1>
+<p>An AI agent pays for API calls over <b>x402 on Stellar</b> — but only inside a
+daily budget, only to allowlisted endpoints, and every payment leaves an
+on-chain receipt. When the budget is gone, the guardian cuts it off.</p>
+<div class="cards">
+  <div class="card">Daily budget<b id="budget">–</b></div>
+  <div class="card">Spent today<b id="spent">–</b></div>
+  <div class="card">Remaining<b id="remaining">–</b></div>
+  <div class="card">Price / call<b id="price">–</b></div>
+</div>
+<h2>Receipts</h2>
+<table><thead><tr><th>Time</th><th>Amount</th><th>Transaction</th></tr></thead>
+<tbody id="receipts"><tr><td colspan="3">No payments yet.</td></tr></tbody></table>
+<h2>Blocked by guardian</h2>
+<table><thead><tr><th>Time</th><th>Endpoint</th><th>Reason</th></tr></thead>
+<tbody id="blocked"><tr><td colspan="3">Nothing blocked yet.</td></tr></tbody></table>
+<script>
+async function refresh() {
+  const d = await (await fetch("/api/guardian")).json();
+  const spent = (d.state.spentUnits / 1e7);
+  const budget = Number(d.budgetUsdc);
+  document.getElementById("budget").textContent = budget.toFixed(2) + " USDC";
+  document.getElementById("spent").textContent = spent.toFixed(2) + " USDC";
+  document.getElementById("remaining").textContent = (budget - spent).toFixed(2) + " USDC";
+  document.getElementById("price").textContent = d.price + " USDC";
+  const r = d.state.receipts.slice().reverse();
+  if (r.length) document.getElementById("receipts").innerHTML = r.map(x =>
+    `<tr><td>${x.ts.slice(11,19)}</td><td>${x.amountUsdc} USDC</td>` +
+    `<td>${x.explorer ? `<a href="${x.explorer}" target="_blank"><code>${x.txHash.slice(0,16)}…</code></a>` : "—"}</td></tr>`).join("");
+  const b = d.state.blocked.slice().reverse();
+  if (b.length) document.getElementById("blocked").innerHTML = b.map(x =>
+    `<tr class="blocked"><td>${x.ts.slice(11,19)}</td><td><code>${x.url}</code></td><td>${x.reason}</td></tr>`).join("");
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>
