@@ -52,7 +52,7 @@ Payments use the testnet USDC SAC contract
 (issuer `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`).
 Mainnet is a config change: `NETWORK=stellar:pubnet` + mainnet facilitator.
 
-## Run it (Stellar testnet)
+## How to run (Stellar testnet)
 
 ```bash
 npm install
