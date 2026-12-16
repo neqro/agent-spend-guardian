@@ -25,7 +25,23 @@ This project is the missing policy layer. Before any payment is signed, a
    (host- or URL-prefix-keyed), so one API can't eat the whole day.
 3. **Approval threshold** — a single payment above the threshold is blocked
    unless the human explicitly approves it (`--approve`).
-4. **Receipts** — every settled payment is recorded with its Stellar tx hash.
+4. **Anomaly circuit breaker** — a price spike (over N× the median paid to
+   that host), a spending-velocity burst, or a first payment to an unknown
+   endpoint/payee freezes spending until a human approves. Static limits
+   say "how much"; the breaker catches "this doesn't look like my agent".
+5. **Receipts** — every settled payment is recorded with its Stellar tx hash.
+
+And when the same resource is sold over **both** protocols, the guardian
+routes: it probes both 402 quotes, pays via the cheapest healthy protocol
+(`--protocol auto`), and fails over to the other one if the first dies
+before settlement — never after settlement (double-pay) and never after a
+guardian block (same shared budget either way).
+
+Every settled payment **and every blocked attempt** lands in a
+hash-chained ledger. The day's Merkle root is anchored on Stellar as a tx
+memo hash, so "the agent did not spend" is provable to anyone:
+`npm run ledger:verify -- --online` recomputes the chain and compares the
+root with the on-chain memo.
 
 When the budget is gone, the guardian refuses to sign. The agent stops
 spending, provably.
@@ -38,7 +54,9 @@ npm install && npm run demo
 
 Runs the exact guardian policy offline: five $0.01 calls settle inside a
 $0.05/day budget, the sixth is blocked before signing, MPP shares the same
-cap, and non-allowlisted / over-threshold payments are refused.
+cap, non-allowlisted / over-threshold payments are refused, the router
+picks the cheaper protocol, a 5× price spike trips the anomaly breaker,
+and the hash-chained ledger verifies with its daily Merkle root.
 
 ![npm run demo output](assets/demo.gif)
 
@@ -62,10 +80,14 @@ buyer agent ──GET /api/premium-signal──▶ seller (Express + @x402/expre
    receipt recorded (amount, tx, explorer link)
 ```
 
-- `src/guardian.js` — policy core (budget, allowlist, receipts), unit-tested
+- `src/guardian.js` — policy core (budget, allowlist, anomaly breaker, receipts)
+- `src/router.js` — x402/MPP route ranking, health memory, failover
+- `src/ledger.js` — hash-chained receipt/blocked ledger, Merkle roots
+- `scripts/anchor-ledger.js` / `scripts/verify-ledger.js` — anchor the
+  daily root on Stellar (tx memo hash) and verify chain + anchors
 - `src/seller.js` — paid endpoints (x402 + MPP charge) + dashboard UI
 - `src/buyer.js` — agent that pays through the guardian
-  (`--calls N`, `--protocol x402|mpp`)
+  (`--calls N`, `--protocol x402|mpp|auto`)
 - `src/mcp-server.js` — MCP server exposing the guardian as agent tools
 - `scripts/demo.js` — one-command offline policy demo
 - `scripts/mainnet-preflight.js` — read-only mainnet readiness check
@@ -89,6 +111,9 @@ npm run setup:testnet     # creates buyer+seller, Friendbot XLM, USDC trustlines
 npm start                 # seller + dashboard on http://localhost:3001
 npm run buyer -- --calls 7              # x402: 5 settle, 6th blocked by the $0.05 budget
 npm run buyer -- --protocol mpp --calls 4   # same budget, MPP charge instead
+npm run buyer -- --protocol auto --calls 4  # router picks cheapest healthy protocol
+npm run ledger:anchor                       # anchor today's Merkle root on testnet
+npm run ledger:verify -- --online           # verify chain + on-chain memo
 npm test                  # guardian unit tests
 ```
 
@@ -113,6 +138,10 @@ host) or `ENDPOINT_BUDGETS` (JSON map), and `APPROVAL_THRESHOLD_USDC`
 ENDPOINT_BUDGET_USDC=0.03 APPROVAL_THRESHOLD_USDC=0.02 \
   npm run buyer -- --calls 7            # endpoint cap cuts in at 0.03
 npm run buyer -- --calls 1 --approve    # explicitly approve a large payment
+# Anomaly circuit breaker (opt-in):
+ANOMALY_PRICE_SPIKE_FACTOR=3 ANOMALY_VELOCITY_MAX_USDC=0.03 \
+QUARANTINE_NEW_ENDPOINTS=1 QUARANTINE_NEW_PAYEES=1 \
+  npm run buyer -- --protocol auto --calls 4
 ```
 
 ## MCP tools — how agents actually call this
@@ -123,9 +152,10 @@ the server process env and is never returned by any tool.
 
 | Tool | What it does |
 | --- | --- |
-| `guardian_check` | Ask the policy before paying: allowlist, daily + per-endpoint budget, approval threshold |
-| `guardian_summary` | Today's budget / spent / remaining, receipts, blocked attempts |
-| `guardian_pay` | Pay for one API call (x402 or MPP) through the guardian; blocked = nothing signed |
+| `guardian_check` | Ask the policy before paying: allowlist, daily + per-endpoint budget, approval threshold, anomaly breaker |
+| `guardian_summary` | Today's budget / spent / remaining, receipts, blocked attempts, freeze + ledger state |
+| `guardian_verify_ledger` | Verify the hash-chained ledger: chain, daily Merkle roots, anchors |
+| `guardian_pay` | Pay for one API call (x402, MPP or `auto`-routed) through the guardian; blocked = nothing signed |
 
 ```json
 {
@@ -176,6 +206,15 @@ over both protocols — x402 settle
 MPP settle
 [`2be87a60…`](https://stellar.expert/explorer/testnet/tx/2be87a60abe25281896cecfe6bb2b913ec50bf4b065122dbaa21bd71cd2ad8eb).
 Seller balance after: 0.11 USDC, verified on Horizon.
+
+Guardian 2.0 proof (2026-12-16): the auto router probed both twins
+(x402 0.01 | MPP 0.01 USDC), chose MPP, and the guardian blocked the call
+before signing (budget deliberately set to 0.001 for the run). That
+blocked attempt is ledger entry #0; its daily Merkle root
+`495d990d…` is anchored on testnet in tx
+[`89527176…`](https://stellar.expert/explorer/testnet/tx/89527176d727a14f3ea04f5bb051a0348f0aaef991950a86ab5d2b0315bb50a5)
+(memo hash = root, verified online against Horizon). Blocked spending,
+provable on-chain — not just settled spending.
 
 Dependency note: `@stellar/mpp@0.7.1` peers `stellar-sdk@^15.1.0` and
 `mppx@^0.6.29`, so those are pinned (plus `viem@2.51.0` to satisfy mppx's

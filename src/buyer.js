@@ -58,7 +58,7 @@ const guardian = new SpendGuardian({
 const health = new ProtocolHealth(guardian.state.routerHealth ?? {});
 function persist() {
   guardian.state.routerHealth = health.state;
-  persist();
+  saveState(STATE_PATH, guardian.state);
 }
 
 const signer = createEd25519Signer(process.env.BUYER_SECRET, NETWORK);

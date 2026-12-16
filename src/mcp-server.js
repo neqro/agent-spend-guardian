@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { SpendGuardian, usdcToUnits, unitsToUsdc } from "./guardian.js";
 import { guardianConfigFromEnv } from "./config.js";
 import { loadState, saveState } from "./state.js";
+import { verifyLedgerState } from "./ledger.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -42,6 +43,12 @@ export const TOOLS = [
   {
     name: "guardian_summary",
     description: "Today's guardian state: budget, spent, remaining, per-endpoint spend, receipts with tx hashes, blocked attempts.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "guardian_verify_ledger",
+    description:
+      "Verify the hash-chained receipt ledger (settled + blocked attempts): chain integrity, daily Merkle roots, on-chain anchors. Proves what the agent spent and what was blocked.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -85,6 +92,7 @@ export async function callTool(ctx, name, args = {}) {
     return textResult({ allowed: d.allowed, reason: d.reason, requiresApproval: d.requiresApproval ?? false, anomaly: d.anomaly ?? null, remainingUsdc: unitsToUsdc(d.remainingUnits) });
   }
   if (name === "guardian_summary") return textResult(ctx.guardian.summary());
+  if (name === "guardian_verify_ledger") return textResult(verifyLedgerState(ctx.guardian.state));
   if (name === "guardian_pay") {
     const protocol = ["mpp", "auto"].includes(args.protocol) ? args.protocol : "x402";
     const cli = ["--calls", "1", "--protocol", protocol];

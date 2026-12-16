@@ -14,6 +14,8 @@
 // Amounts are handled as integer units of 1e-7 USDC (Stellar USDC has
 // 7 decimals) so budget math never drifts on floats.
 
+import { appendEntry, dailyRoot } from "./ledger.js";
+
 export const UNITS_PER_USDC = 10_000_000;
 
 export function usdcToUnits(usdc) {
@@ -77,6 +79,9 @@ export class SpendGuardian {
     this.now = now;
     this.state = state ?? { date: this.today(), spentUnits: 0, spentByEndpoint: {}, receipts: [], blocked: [] };
     this.state.spentByEndpoint ??= {};
+    this.state.receipts ??= [];
+    this.state.blocked ??= [];
+    this.state.ledger ??= [];
     this.rollDayIfNeeded();
   }
 
@@ -215,7 +220,9 @@ export class SpendGuardian {
       decision = { allowed: true, reason: "within budget and allowlist" };
     }
     if (!decision.allowed) {
-      this.state.blocked.push({ ts: this.now().toISOString(), url, amountUnits, payee, protocol, anomaly: decision.anomaly ?? null, reason: decision.reason });
+      const blocked = { ts: this.now().toISOString(), url, amountUnits, payee, protocol, anomaly: decision.anomaly ?? null, reason: decision.reason };
+      this.state.blocked.push(blocked);
+      appendEntry(this.state.ledger, { ...blocked, type: "blocked" });
     }
     return { ...decision, remainingUnits: this.remainingUnits() };
   }
@@ -252,6 +259,10 @@ export class SpendGuardian {
       explorer: txHash ? `https://stellar.expert/explorer/${network === "stellar:pubnet" ? "public" : "testnet"}/tx/${txHash}` : null,
     };
     this.state.receipts.push(receipt);
+    appendEntry(this.state.ledger, {
+      ts: receipt.ts, type: "receipt", url, amountUnits, payee, protocol,
+      txHash: receipt.txHash, network: network ?? null,
+    });
     return receipt;
   }
 
@@ -281,6 +292,12 @@ export class SpendGuardian {
           }
         : null,
       frozen: this.state.frozen ?? null,
+      ledger: {
+        entries: this.state.ledger.length,
+        head: this.state.ledger[this.state.ledger.length - 1]?.hash ?? null,
+        todayRoot: dailyRoot(this.state.ledger, this.state.date)?.root ?? null,
+        anchors: this.state.anchors ?? [],
+      },
       receipts: this.state.receipts,
       blocked: this.state.blocked,
     };

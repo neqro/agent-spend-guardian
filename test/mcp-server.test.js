@@ -21,12 +21,12 @@ const call = async (c, name, args) => {
   return JSON.parse(res.result.content[0].text);
 };
 
-test("MCP initialize + tools/list exposes the three guardian tools", async () => {
+test("MCP initialize + tools/list exposes the four guardian tools", async () => {
   const c = ctx();
   const init = await handleRequest(c, { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2024-11-05" } });
   assert.equal(init.result.serverInfo.name, "agent-spend-guardian");
   const list = await handleRequest(c, { jsonrpc: "2.0", id: 1, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["guardian_check", "guardian_summary", "guardian_pay"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["guardian_check", "guardian_summary", "guardian_verify_ledger", "guardian_pay"]);
 });
 
 test("guardian_check enforces allowlist and approval threshold", async () => {
@@ -73,5 +73,5 @@ test("MCP server speaks newline JSON-RPC over stdio", async () => {
   child.kill();
   const msgs = lines.map((l) => JSON.parse(l));
   assert.equal(msgs.find((m) => m.id === 1).result.serverInfo.name, "agent-spend-guardian");
-  assert.equal(msgs.find((m) => m.id === 2).result.tools.length, 3);
+  assert.equal(msgs.find((m) => m.id === 2).result.tools.length, 4);
 });

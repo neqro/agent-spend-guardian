@@ -1,7 +1,7 @@
 {
   "name": "agent-spend-guardian",
   "version": "0.1.0",
-  "description": "Spending guardian for AI agents paying APIs over x402/MPP on Stellar: daily budget, endpoint allowlist, approval threshold, on-chain receipts, MCP tools.",
+  "description": "Spending guardian for AI agents paying APIs over x402/MPP on Stellar: shared daily budget, protocol router with failover, anomaly circuit breaker, hash-chained receipt ledger with on-chain Merkle anchors, MCP tools.",
   "main": "index.js",
   "directories": {
     "test": "test"
@@ -13,7 +13,9 @@
     "setup:testnet": "node scripts/setup-testnet.js",
     "demo": "node scripts/demo.js",
     "mcp": "node src/mcp-server.js",
-    "mainnet:preflight": "node scripts/mainnet-preflight.js"
+    "mainnet:preflight": "node scripts/mainnet-preflight.js",
+    "ledger:anchor": "node scripts/anchor-ledger.js",
+    "ledger:verify": "node scripts/verify-ledger.js"
   },
   "keywords": [],
   "author": "G\u00f6khan Atalay (neqro)",
