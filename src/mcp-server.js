@@ -51,7 +51,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         url: { type: "string", description: "Paid endpoint URL (defaults to RESOURCE_URL / local demo endpoint)" },
-        protocol: { type: "string", enum: ["x402", "mpp"], description: "Payment protocol (default x402)" },
+        protocol: { type: "string", enum: ["x402", "mpp", "auto"], description: "Payment protocol (default x402; auto = router picks cheapest healthy of x402/MPP and fails over)" },
         approved: { type: "boolean", description: "Human explicitly approved a payment above the approval threshold" },
       },
     },
@@ -85,7 +85,7 @@ export async function callTool(ctx, name, args = {}) {
   }
   if (name === "guardian_summary") return textResult(ctx.guardian.summary());
   if (name === "guardian_pay") {
-    const protocol = args.protocol === "mpp" ? "mpp" : "x402";
+    const protocol = ["mpp", "auto"].includes(args.protocol) ? args.protocol : "x402";
     const cli = ["--calls", "1", "--protocol", protocol];
     if (args.url) cli.push("--url", String(args.url));
     if (args.approved === true) cli.push("--approve");
