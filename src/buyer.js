@@ -32,7 +32,7 @@ const URL_TARGET = argVal(
     : (process.env.RESOURCE_URL ?? "http://localhost:3001/api/premium-signal"),
 );
 const NETWORK = process.env.NETWORK ?? "stellar:testnet";
-const RPC_URL = process.env.STELLAR_RPC_URL ?? "https://soroban-testnet.stellar.org";
+const RPC_URL = process.env.STELLAR_RPC_URL ?? (NETWORK === "stellar:pubnet" ? "https://mainnet.sorobanrpc.com" : "https://soroban-testnet.stellar.org");
 const STATE_PATH = process.env.GUARDIAN_STATE ?? "data/guardian-state.json";
 
 if (!process.env.BUYER_SECRET) {

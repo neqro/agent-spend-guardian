@@ -15,6 +15,9 @@ import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { Mppx, Store } from "mppx/server";
 import { stellar } from "@stellar/mpp/charge/server";
 import { USDC_SAC_TESTNET } from "@stellar/mpp";
+// @stellar/mpp@0.7.1 ships a truncated USDC_SAC_MAINNET (54 chars); use the
+// canonical Circle USDC SAC on pubnet (56 chars) instead.
+const USDC_SAC_MAINNET = "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { loadState } from "./state.js";
@@ -22,7 +25,7 @@ import { loadState } from "./state.js";
 const PORT = Number(process.env.PORT ?? 3001);
 const PRICE = process.env.PRICE_USDC ? `$${process.env.PRICE_USDC}` : "$0.01";
 const NETWORK = process.env.NETWORK ?? "stellar:testnet";
-const FACILITATOR_URL = process.env.FACILITATOR_URL ?? "https://channels.openzeppelin.com/x402/testnet";
+const FACILITATOR_URL = process.env.FACILITATOR_URL ?? (NETWORK === "stellar:pubnet" ? "https://channels.openzeppelin.com/x402" : "https://channels.openzeppelin.com/x402/testnet");
 const PAY_TO = process.env.SELLER_ADDRESS;
 const STATE_PATH = process.env.GUARDIAN_STATE ?? "data/guardian-state.json";
 
@@ -86,7 +89,7 @@ if (process.env.MPP_SECRET_KEY) {
     methods: [
       stellar.charge({
         recipient: PAY_TO,
-        currency: USDC_SAC_TESTNET,
+        currency: NETWORK === "stellar:pubnet" ? USDC_SAC_MAINNET : USDC_SAC_TESTNET,
         network: NETWORK,
         store: Store.memory(), // replay protection
       }),

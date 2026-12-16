@@ -2,6 +2,9 @@
 
 ![Agent Spend Guardian logo](assets/logo.png)
 
+[![CI](https://github.com/neqro/agent-spend-guardian/actions/workflows/ci.yml/badge.svg)](https://github.com/neqro/agent-spend-guardian/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 **Give your AI agent a wallet, not your keys.**
 
 Agents can now pay for APIs per call on Stellar, over
@@ -27,6 +30,18 @@ This project is the missing policy layer. Before any payment is signed, a
 When the budget is gone, the guardian refuses to sign. The agent stops
 spending, provably.
 
+## One-command demo (no keys, no faucet)
+
+```bash
+npm install && npm run demo
+```
+
+Runs the exact guardian policy offline: five $0.01 calls settle inside a
+$0.05/day budget, the sixth is blocked before signing, MPP shares the same
+cap, and non-allowlisted / over-threshold payments are refused.
+
+![npm run demo output](assets/demo.gif)
+
 ## Named user, real flow
 
 Built by [@neqro](https://github.com/neqro), who already sells a paid agent
@@ -51,12 +66,19 @@ buyer agent ──GET /api/premium-signal──▶ seller (Express + @x402/expre
 - `src/seller.js` — paid endpoints (x402 + MPP charge) + dashboard UI
 - `src/buyer.js` — agent that pays through the guardian
   (`--calls N`, `--protocol x402|mpp`)
+- `src/mcp-server.js` — MCP server exposing the guardian as agent tools
+- `scripts/demo.js` — one-command offline policy demo
+- `scripts/mainnet-preflight.js` — read-only mainnet readiness check
 - `scripts/setup-testnet.js` — keypairs, Friendbot funding, USDC trustlines
 
 Payments use the testnet USDC SAC contract
 `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`
 (issuer `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`).
 Mainnet is a config change: `NETWORK=stellar:pubnet` + mainnet facilitator.
+Preparation is done (template, preflight check, exact funding amounts):
+see [docs/MAINNET.md](docs/MAINNET.md). The one real $0.01 settle is a
+human-funded step; `npm run mainnet:preflight` verifies readiness without
+sending anything.
 
 ## How to run (Stellar testnet)
 
@@ -92,6 +114,37 @@ ENDPOINT_BUDGET_USDC=0.03 APPROVAL_THRESHOLD_USDC=0.02 \
   npm run buyer -- --calls 7            # endpoint cap cuts in at 0.03
 npm run buyer -- --calls 1 --approve    # explicitly approve a large payment
 ```
+
+## MCP tools — how agents actually call this
+
+The guardian is also an [MCP](https://modelcontextprotocol.io) server
+(stdio, JSON-RPC). The agent gets tools, not keys: `BUYER_SECRET` stays in
+the server process env and is never returned by any tool.
+
+| Tool | What it does |
+| --- | --- |
+| `guardian_check` | Ask the policy before paying: allowlist, daily + per-endpoint budget, approval threshold |
+| `guardian_summary` | Today's budget / spent / remaining, receipts, blocked attempts |
+| `guardian_pay` | Pay for one API call (x402 or MPP) through the guardian; blocked = nothing signed |
+
+```json
+{
+  "mcpServers": {
+    "agent-spend-guardian": {
+      "command": "node",
+      "args": ["src/mcp-server.js"],
+      "env": {
+        "DAILY_BUDGET_USDC": "0.05",
+        "ALLOWLIST": "localhost:3001",
+        "APPROVAL_THRESHOLD_USDC": "0.02"
+      }
+    }
+  }
+}
+```
+
+Or simply `npm run mcp`. Covered by `test/mcp-server.test.js`, including a
+real stdio JSON-RPC round-trip.
 
 ## Proof (Stellar testnet, 2026-12-14)
 
@@ -133,6 +186,7 @@ peer range and an `axios` override); x402 works on the same SDK line.
 - Soroban smart-account policies so the budget is enforced on-chain,
   not just by the client
 - Mainnet deployment with a real paid tool behind the guardian
+  (prepared: [docs/MAINNET.md](docs/MAINNET.md) + preflight check)
 
 ## Status
 
