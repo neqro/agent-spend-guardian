@@ -33,7 +33,8 @@ export const TOOLS = [
       properties: {
         url: { type: "string", description: "Endpoint URL you want to pay" },
         amountUsdc: { type: "number", description: "Price in USDC, e.g. 0.01" },
-        approved: { type: "boolean", description: "Human explicitly approved this payment (only needed above the approval threshold)" },
+        approved: { type: "boolean", description: "Human explicitly approved this payment (needed above the approval threshold, on anomaly freeze/quarantine)" },
+        payee: { type: "string", description: "Recipient Stellar address, for new-payee quarantine" },
       },
       required: ["url", "amountUsdc"],
     },
@@ -79,9 +80,9 @@ function defaultRunner(ctx, args) {
 export async function callTool(ctx, name, args = {}) {
   if (name === "guardian_check") {
     if (!args.url || !(Number(args.amountUsdc) > 0)) return textResult("url and a positive amountUsdc are required", true);
-    const d = ctx.guardian.check({ url: args.url, amountUnits: usdcToUnits(args.amountUsdc), approved: args.approved === true });
+    const d = ctx.guardian.check({ url: args.url, amountUnits: usdcToUnits(args.amountUsdc), approved: args.approved === true, payee: args.payee ?? null });
     saveState(ctx.statePath, ctx.guardian.state);
-    return textResult({ allowed: d.allowed, reason: d.reason, requiresApproval: d.requiresApproval ?? false, remainingUsdc: unitsToUsdc(d.remainingUnits) });
+    return textResult({ allowed: d.allowed, reason: d.reason, requiresApproval: d.requiresApproval ?? false, anomaly: d.anomaly ?? null, remainingUsdc: unitsToUsdc(d.remainingUnits) });
   }
   if (name === "guardian_summary") return textResult(ctx.guardian.summary());
   if (name === "guardian_pay") {
