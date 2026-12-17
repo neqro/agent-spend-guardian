@@ -23,6 +23,8 @@ import { SpendGuardian, unitsToUsdc, usdcToUnits } from "./guardian.js";
 import { guardianConfigFromEnv } from "./config.js";
 import { ProtocolHealth, rankRoutes, routeWithFailover } from "./router.js";
 import { loadState, saveState } from "./state.js";
+import { createSmartAccountSigner } from "./smart-account.js";
+import { payMppFromSmartAccount } from "./mpp-smart.js";
 
 const args = process.argv.slice(2);
 const argVal = (name, fallback) => {
@@ -61,7 +63,16 @@ function persist() {
   saveState(STATE_PATH, guardian.state);
 }
 
-const signer = createEd25519Signer(process.env.BUYER_SECRET, NETWORK);
+// --smart: pay from the OZ smart account; the daily cap is enforced
+// on-chain by the spending_limit policy, guardian checks stay as UX layer.
+const SMART = args.includes("--smart");
+if (SMART && !(process.env.SMART_WALLET && process.env.SMART_VERIFIER && process.env.AGENT_SECRET)) {
+  console.error("--smart needs SMART_WALLET, SMART_VERIFIER, AGENT_SECRET. Run: node scripts/deploy-smart-account.js");
+  process.exit(1);
+}
+const signer = SMART
+  ? createSmartAccountSigner({ wallet: process.env.SMART_WALLET, verifier: process.env.SMART_VERIFIER, agentSecret: process.env.AGENT_SECRET })
+  : createEd25519Signer(process.env.BUYER_SECRET, NETWORK);
 const client = new x402Client().register(
   "stellar:*",
   new ExactStellarScheme(signer, { url: RPC_URL }),
@@ -110,7 +121,7 @@ async function paidCall(n, url = URL_X402) {
     // fee clone is only a facilitator workaround, skip it then.
     sorobanData = null;
   }
-  if (sorobanData) {
+  if (sorobanData && !SMART) {
     paymentPayload = {
       ...paymentPayload,
       payload: {
@@ -175,6 +186,29 @@ async function paidCallMpp(n, url = URL_MPP) {
     `call ${n}: guardian approved ${unitsToUsdc(amountUnits)} USDC via MPP (remaining after: ${unitsToUsdc(decision.remainingUnits - amountUnits)})`,
   );
 
+  if (SMART) {
+    const response = await payMppFromSmartAccount(url, {
+      wallet: process.env.SMART_WALLET, verifier: process.env.SMART_VERIFIER,
+      agentSecret: process.env.AGENT_SECRET, rpcUrl: RPC_URL,
+    });
+    const body = await response.text();
+    if (response.status !== 200) {
+      console.log(`call ${n}: MPP smart payment failed, status ${response.status}: ${body.slice(0, 300)}`);
+      return { ok: false, settled: false };
+    }
+    const receiptHeader = response.headers.get("payment-receipt") ?? "";
+    let receiptText = receiptHeader;
+    try { receiptText = Buffer.from(receiptHeader, "base64url").toString("utf8"); } catch { /* raw */ }
+    const receipt = guardian.recordReceipt({
+      url, amountUnits, payee, protocol: "mpp",
+      txHash: receiptText.match(/[0-9a-f]{64}/i)?.[0] ?? null, network: NETWORK,
+    });
+    persist();
+    console.log(`call ${n}: settled ${receipt.amountUsdc} USDC via MPP (smart account), tx ${receipt.txHash}`);
+    console.log(`         ${receipt.explorer}`);
+    console.log(`         payload: ${body.slice(0, 160)}`);
+    return { ok: true, settled: true };
+  }
   if (!mppFetch) {
     const { Keypair } = await import("@stellar/stellar-sdk");
     const { Mppx } = await import("mppx/client");
@@ -269,8 +303,8 @@ async function paidCallAuto(n) {
   return result ?? { ok: false, settled: false };
 }
 
-console.log(`Buyer ${signer.address}`);
-console.log(`Target ${PROTOCOL === "auto" ? `auto (x402 ${URL_X402} | mpp ${URL_MPP})` : URL_TARGET}, budget ${process.env.DAILY_BUDGET_USDC ?? "0.05"} USDC/day, allowlist ${guardian.allowlist.join(", ")}`);
+console.log(`Buyer ${signer.address}${SMART ? " (smart account, on-chain cap)" : ""}`);
+console.log(`Target ${PROTOCOL === "auto" ? `auto (x402 ${URL_X402} | mpp ${URL_MPP})` : url}, budget ${process.env.DAILY_BUDGET_USDC ?? "0.05"} USDC/day, allowlist ${guardian.allowlist.join(", ")}`);
 let settled = 0;
 for (let i = 1; i <= CALLS; i++) {
   const r = await (PROTOCOL === "auto" ? paidCallAuto(i) : PROTOCOL === "mpp" ? paidCallMpp(i) : paidCall(i));

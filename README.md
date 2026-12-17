@@ -14,7 +14,10 @@ Agents can now pay for APIs per call on Stellar, over
 settles on-chain in seconds, no gas token needed. That is powerful — and
 exactly why nobody wants to hand an agent an unbounded key. This demo runs
 **both protocols against one guardian budget**: spend over x402 counts
-against the same daily cap as spend over MPP.
+against the same daily cap as spend over MPP — and that cap is enforced
+**on-chain** by an OpenZeppelin smart-account spending-limit policy, so
+deleting the guardian does not raise it (see
+[docs/onchain-budget.md](docs/onchain-budget.md)).
 
 This project is the missing policy layer. Before any payment is signed, a
 **guardian** checks:
@@ -87,7 +90,19 @@ buyer agent ──GET /api/premium-signal──▶ seller (Express + @x402/expre
   daily root on Stellar (tx memo hash) and verify chain + anchors
 - `src/seller.js` — paid endpoints (x402 + MPP charge) + dashboard UI
 - `src/buyer.js` — agent that pays through the guardian
-  (`--calls N`, `--protocol x402|mpp|auto`)
+  (`--calls N`, `--protocol x402|mpp|auto`, `--smart` pays from the
+  on-chain-capped smart account)
+- `src/smart-account.js` — OZ v0.8.0 auth-digest signer for the agent rule
+  (SDK 15 and SDK 17/`address_v2` auth entries)
+- `src/mpp-smart.js` / `src/mpp-smart-server.js` — MPP pull credential for
+  C-address payers (stock `@stellar/mpp` only accepts G-addresses)
+- `scripts/deploy-smart-account.js` / `fund-smart-wallet.js` /
+  `smart-status.js` / `bypass-check.js` — deploy, fund, read policy state,
+  and the no-guardian bypass check
+- `scripts/facilitator.js` — self-hosted x402 facilitator (public ones
+  reject smart-account payers; see docs/onchain-budget.md)
+- `contracts/agent-account/` — smart-account contract source
+  (OZ stellar-contracts v0.8.0 example + agent-wallet constructor)
 - `src/mcp-server.js` — MCP server exposing the guardian as agent tools
 - `scripts/demo.js` — one-command offline policy demo
 - `scripts/mainnet-preflight.js` — read-only mainnet readiness check
@@ -115,6 +130,16 @@ npm run buyer -- --protocol auto --calls 4  # router picks cheapest healthy prot
 npm run ledger:anchor                       # anchor today's Merkle root on testnet
 npm run ledger:verify -- --online           # verify chain + on-chain memo
 npm test                  # guardian unit tests
+
+# On-chain budget (smart account): deploy + fund + bypass check
+npm run smart:deploy      # needs the three wasms; see docs/onchain-budget.md
+npm run smart:fund
+npm run smart:status      # policy state read back from chain
+npm run smart:bypass -- --amount 0.06   # over cap: rejected on-chain, no guardian
+npm run facilitator                     # self-hosted facilitator on :4021
+FACILITATOR_URL=http://localhost:4021 npm start
+npm run buyer -- --smart --calls 1                  # x402 from the smart account
+npm run buyer -- --smart --protocol mpp --calls 1   # MPP, same chain cap
 ```
 
 Open http://localhost:3001 to watch budget, receipts (with Stellar Expert
@@ -216,14 +241,36 @@ blocked attempt is ledger entry #0; its daily Merkle root
 (memo hash = root, verified online against Horizon). Blocked spending,
 provable on-chain — not just settled spending.
 
+On-chain budget proof (2026-12-17): agent smart account
+`CDYESJN5OBMTAQTDEQ4KU3BDFHUYCDPHXBGCE6SHRYOVGRYGBASSGELY` with an
+OpenZeppelin `spending_limit` policy of 0.05 USDC / 17,280 ledgers on the
+agent rule (owner rule unrestricted). Client budget deliberately set to
+1 USDC so the chain was binding: raw agent key direct transfer of 0.06
+(no guardian) was **rejected on-chain** (`Error(Auth, InvalidAction)`);
+0.01 direct settled
+([`fb00676b…`](https://stellar.expert/explorer/testnet/tx/fb00676bbc4dc65d28eca961d938b708999a391d9884adf50223adf982e7d152));
+x402 from the smart account settled
+([`ef539a50…`](https://stellar.expert/explorer/testnet/tx/ef539a500bbea2a71d8382b9500923aa31eb0806e028b85f5354fc0ea0aa0987));
+MPP from the same account settled
+([`9c7ce175…`](https://stellar.expert/explorer/testnet/tx/9c7ce1759848aa0bf7584a0484692e93a68d7f2c298aa57ae2164cda734808f6));
+a 0.03 bypass attempt (would total 0.06) was rejected on-chain; 0.01 more
+settled
+([`45de0cbd…`](https://stellar.expert/explorer/testnet/tx/45de0cbda0457dc1dec9b57deb6ee99cb28ffeb2125ed9129e9ac3e3bee0c3cb)).
+Policy state read back from chain: limit 500000, spent 400000, four
+100000-unit entries — one shared budget across direct, x402 and MPP.
+Reproduce with `npm run smart:bypass`; full write-up, contract IDs and
+upstream limitations (public facilitator and stock MPP server both reject
+C-address payers today) in [docs/onchain-budget.md](docs/onchain-budget.md).
+
 Dependency note: `@stellar/mpp@0.7.1` peers `stellar-sdk@^15.1.0` and
 `mppx@^0.6.29`, so those are pinned (plus `viem@2.51.0` to satisfy mppx's
 peer range and an `axios` override); x402 works on the same SDK line.
 
 ## Roadmap
 
-- Soroban smart-account policies so the budget is enforced on-chain,
-  not just by the client
+- Per-endpoint sub-budgets enforced on-chain (today: one chain cap +
+  client-side sub-budgets), and upstream fixes so public facilitators /
+  stock MPP servers accept smart-account payers
 - Mainnet deployment with a real paid tool behind the guardian
   (prepared: [docs/MAINNET.md](docs/MAINNET.md) + preflight check)
 

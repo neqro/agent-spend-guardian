@@ -21,6 +21,7 @@ const USDC_SAC_MAINNET = "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { loadState } from "./state.js";
+import { handleSmartMppCredential } from "./mpp-smart-server.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const PRICE = process.env.PRICE_USDC ? `$${process.env.PRICE_USDC}` : "$0.01";
@@ -96,6 +97,20 @@ if (process.env.MPP_SECRET_KEY) {
     ],
   });
   app.get("/api/premium-signal-mpp", async (req, res) => {
+    // Smart-account (C-address) payers: stock @stellar/mpp rejects them in
+    // publicKeyFromDID, so accept their pull credential here instead.
+    const smart = await handleSmartMppCredential(req, {
+      secretKey: process.env.MPP_SECRET_KEY,
+      priceUsdc: process.env.PRICE_USDC ?? "0.01",
+      payTo: PAY_TO,
+      currency: NETWORK === "stellar:pubnet" ? USDC_SAC_MAINNET : USDC_SAC_TESTNET,
+      rpcUrl: process.env.STELLAR_RPC_URL ?? "https://soroban-testnet.stellar.org",
+    }).catch((e) => ({ status: 402, body: { error: "smart_mpp_error", detail: String(e?.message ?? e) } }));
+    if (smart) {
+      if (smart.status !== 200) return res.status(smart.status).json(smart.body);
+      res.setHeader("payment-receipt", smart.receiptHeader);
+      return res.json(signalPayload());
+    }
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers)) {
       if (value == null) continue;
