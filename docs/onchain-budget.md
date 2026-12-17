@@ -123,7 +123,15 @@ DAILY_BUDGET_USDC=1 ALLOWLIST=localhost:3001 \
   self-hosted testnet facilitator that raises the fee ceiling and patches
   that check to validate the transfer event(s) and ignore unrelated
   contract events. The public OpenZeppelin Channels testnet facilitator
-  failed the same payment; mainnet behavior is untested.
+  failed the same payment; mainnet behavior is untested. Upstream:
+  x402-foundation/x402 issue #3764, fix PR #4796 (skip non-transfer and
+  failed-subcall events, keep asset/from/to/amount checks fail-closed).
+  Our vendor patch (`src/facilitator-event-patch.js`, unit-tested) mirrors
+  that fix until it ships in a release. The fee ceiling is facilitator
+  configuration (`maxTransactionFeeStroops`, default 50,000 in
+  `@x402/stellar`; the OZ relayer plugin exposes the same knob and leaves
+  it unset = no ceiling by default), so a hosted facilitator can raise it
+  for smart-account payers; Channels' own `MAX_FEE` defaults to 1,000,000.
 - **Stock MPP server rejects C-address payers.**
   `@stellar/mpp`'s `publicKeyFromDID` runs `Keypair.fromPublicKey` on the
   credential source, so a smart account can never pay a stock MPP

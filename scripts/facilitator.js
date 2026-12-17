@@ -9,6 +9,7 @@ import express from "express";
 import { x402Facilitator } from "@x402/core/facilitator";
 import { createEd25519Signer } from "@x402/stellar";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
+import { patchValidateSimulationEvents } from "../src/facilitator-event-patch.js";
 
 const PORT = Number(process.env.FACILITATOR_PORT ?? 4021);
 const NETWORK = process.env.NETWORK ?? "stellar:testnet";
@@ -17,23 +18,9 @@ const scheme = new ExactStellarScheme([signer], {
     rpcConfig: { url: process.env.STELLAR_RPC_URL ?? "https://soroban-testnet.stellar.org" },
     maxTransactionFeeStroops: Number(process.env.MAX_TX_FEE_STROOPS ?? 1_000_000),
   });
-// Upstream validateSimulationEvents rejects on ANY contract event whose
-// first topic is not "transfer" — smart-account __check_auth/policy calls
-// emit such events, so every smart-account payment fails verify. Patch it
-// to check the transfer event(s) and ignore unrelated contract events.
-const originalValidate = scheme.validateSimulationEvents.bind(scheme);
-scheme.validateSimulationEvents = (events, from, to, amount, asset) => {
-  const transferOnly = events.filter((e) => {
-    try {
-      const topics = e.event.body.v0.topics;
-      return topics[0]?.sym?.toString() === "transfer";
-    } catch { return false; }
-  });
-  if (transferOnly.length === 0) {
-    return { isValid: false, invalidReason: "invalid_exact_stellar_payload_event_not_transfer", payer: from };
-  }
-  return originalValidate(transferOnly, from, to, amount, asset);
-};
+// Vendor patch for the upstream event-validation bug (x402-foundation/x402
+// issue #3764, fix PR #4796): skip non-transfer smart-account auth events.
+patchValidateSimulationEvents(scheme);
 const facilitator = new x402Facilitator().register(NETWORK, scheme);
 
 const app = express();
